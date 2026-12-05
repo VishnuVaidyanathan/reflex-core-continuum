@@ -51,6 +51,23 @@ export ANTHROPIC_API_KEY=your_key_here
 uvicorn main:app --reload
 ```
 
+## Tamil and Tanglish
+
+The Reflex layer's original word list is English only, and its regex word
+boundaries cut Tamil words into pieces, so "ரொம்ப சோகமா இருக்கேன்" used to
+register as neutral. `rcc/core/tamil_reflex.py` adds a detector that also hears
+Tamil script and Tanglish feeling words, Tamil intensity words (ரொம்ப, romba,
+konjam) and Tamil negation, which comes after the word (சந்தோஷமா இல்ல).
+English scoring is unchanged. The server turns it on for every session.
+
+```python
+from rcc import ReflexCoreContinuum
+from rcc.core.tamil_reflex import install
+rcc = ReflexCoreContinuum(); install(rcc)
+```
+
+Tests: `python3 -m unittest discover -s tests -v`
+
 ## Research
 
 RCC was A/B tested against a strong baseline across 100 tasks (5 metacognitive categories):

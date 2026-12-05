@@ -46,6 +46,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from rcc import ReflexCoreContinuum
+from rcc.core.tamil_reflex import install as install_tamil_reflex
+
+
+def new_rcc(session_id: str) -> ReflexCoreContinuum:
+    """A new RCC whose Reflex layer also hears Tamil and Tanglish."""
+    rcc = ReflexCoreContinuum(session_id=session_id)
+    install_tamil_reflex(rcc)
+    return rcc
 
 
 # ---------------------------------------------------------------------------
@@ -88,7 +96,7 @@ _sessions: dict[str, Session] = {}
 def get_session(session_id: str, api_key: str = "") -> Session:
     if session_id not in _sessions:
         _sessions[session_id] = Session(
-            rcc=ReflexCoreContinuum(session_id=session_id),
+            rcc=new_rcc(session_id),
             api_key=api_key,
         )
     if api_key:
@@ -253,7 +261,7 @@ async def reset(req: ResetRequest):
     if sid in _sessions:
         key = _sessions[sid].api_key
         _sessions[sid] = Session(
-            rcc=ReflexCoreContinuum(session_id=sid),
+            rcc=new_rcc(sid),
             api_key=key,
         )
     return {"status": "reset", "session_id": sid}
