@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from rcc import ReflexCoreContinuum  # noqa: E402
 from rcc.core.hunger import (  # noqa: E402
-    HALF_RISE_S, HungerLayer, install, read, uninstall,
+    HALF_RISE_S, STUCK_HIGH, UNAPPLIED_HIGH, HungerLayer, install, read, uninstall,
 )
 
 Q = "Why does echo fade but nothing in me grows?"
@@ -182,6 +182,158 @@ class NothingElseChanges(unittest.TestCase):
         uninstall(rcc)
         self.assertFalse(hasattr(rcc, "hunger"))
         uninstall(rcc)   # twice is fine
+
+
+class OnlyGainFeeds(unittest.TestCase):
+    """Version 2: work that brings nothing must not lower hunger."""
+
+    def test_empty_step_leaves_hunger(self):
+        h = HungerLayer(Q)
+        h.tick(HALF_RISE_S)
+        self.assertAlmostEqual(h.work(gain=0.0), 0.5, places=9)
+        self.assertEqual(h.read().fed_count, 0)
+        self.assertGreater(h.read().unfed_s, 0.0)
+
+    def test_gain_feeds(self):
+        h = HungerLayer(Q)
+        h.tick(HALF_RISE_S)
+        self.assertAlmostEqual(h.work(gain=0.5), 0.25, places=9)
+        self.assertAlmostEqual(h.work(gain=1.0), 0.0, places=9)
+        self.assertEqual(h.read().fed_count, 2)
+
+    def test_working_time_is_not_idle_time(self):
+        # hunger rises only through tick; a long run of work steps adds nothing
+        h = HungerLayer(Q)
+        for _ in range(50):
+            h.work(gain=0.0)
+        self.assertEqual(h.level, 0.0)
+
+
+class StuckSendsToLearning(unittest.TestCase):
+
+    def test_one_empty_step_is_not_stuck_yet(self):
+        h = HungerLayer(Q)
+        h.work(gain=0.0)
+        self.assertAlmostEqual(h.stuck, 0.5, places=9)
+        self.assertEqual(h.advise(), "work")
+
+    def test_two_empty_steps_say_learn(self):
+        h = HungerLayer(Q)
+        h.work(gain=0.0)
+        h.work(gain=0.0)
+        self.assertAlmostEqual(h.stuck, 0.75, places=9)
+        self.assertGreaterEqual(h.stuck, STUCK_HIGH)
+        self.assertEqual(h.advise(), "learn")
+
+    def test_cannot_grind_for_ever(self):
+        h = HungerLayer(Q)
+        for _ in range(30):
+            h.work(gain=0.0)
+        self.assertEqual(h.advise(), "learn")
+        self.assertLessEqual(h.stuck, 1.0)
+
+    def test_gain_brings_stuck_down(self):
+        h = HungerLayer(Q)
+        h.work(gain=0.0)
+        h.work(gain=0.0)
+        h.work(gain=1.0)
+        self.assertAlmostEqual(h.stuck, 0.375, places=9)
+        self.assertEqual(h.advise(), "work")
+
+    def test_eager_is_stuck_times_room_to_learn(self):
+        h = HungerLayer(Q)
+        h.work(gain=0.0)
+        h.work(gain=0.0)
+        self.assertAlmostEqual(h.eager, 0.75, places=9)
+        h.learn(0.5)
+        self.assertAlmostEqual(h.eager, 0.375, places=9)
+        self.assertAlmostEqual(h.read().eager, 0.375, places=4)
+
+
+class LearningSendsBackToWork(unittest.TestCase):
+
+    def test_learning_then_apply(self):
+        h = HungerLayer(Q)
+        h.work(gain=0.0)
+        h.work(gain=0.0)
+        self.assertEqual(h.advise(), "learn")
+        h.learn(0.5)
+        self.assertGreaterEqual(h.unapplied, UNAPPLIED_HIGH)
+        self.assertEqual(h.advise(), "apply")      # think, then use it
+
+    def test_cannot_read_for_ever(self):
+        h = HungerLayer(Q)
+        h.work(gain=0.0)
+        h.work(gain=0.0)
+        for _ in range(30):
+            h.learn(0.5)
+            self.assertEqual(h.advise(), "apply")
+        self.assertLessEqual(h.unapplied, 1.0)
+
+    def test_learning_alone_feeds_nothing(self):
+        h = HungerLayer(Q)
+        h.tick(HALF_RISE_S)
+        h.work(gain=0.0)
+        before = (h.level, h.stuck)
+        h.learn(0.9)
+        self.assertEqual((h.level, h.stuck), before)
+
+    def test_work_uses_up_what_was_learned(self):
+        h = HungerLayer(Q)
+        h.learn(0.5)
+        self.assertEqual(h.advise(), "apply")
+        h.work(gain=0.5)
+        self.assertAlmostEqual(h.unapplied, 0.25, places=9)
+        self.assertEqual(h.advise(), "work")
+
+    def test_the_whole_circle(self):
+        # work, stuck, learn, apply, and back to work
+        h = HungerLayer(Q)
+        seen = [h.advise()]
+        h.work(gain=0.0); seen.append(h.advise())
+        h.work(gain=0.0); seen.append(h.advise())
+        h.learn(0.5);     seen.append(h.advise())
+        h.work(gain=0.8); seen.append(h.advise())
+        self.assertEqual(seen, ["work", "work", "learn", "apply", "work"])
+
+
+class NoQuestionNoDrive(unittest.TestCase):
+
+    def test_everything_stays_zero(self):
+        h = HungerLayer()
+        h.work(gain=0.0)
+        h.work(gain=0.0)
+        h.learn(0.9)
+        s = h.read()
+        self.assertEqual((s.level, s.stuck, s.unapplied, s.eager, s.advice),
+                         (0.0, 0.0, 0.0, 0.0, "rest"))
+
+    def test_resolve_clears_all(self):
+        h = HungerLayer(Q)
+        h.tick(HALF_RISE_S)
+        h.work(gain=0.0)
+        h.learn(0.5)
+        h.resolve()
+        s = h.read()
+        self.assertEqual((s.level, s.stuck, s.unapplied, s.advice), (0.0, 0.0, 0.0, "rest"))
+
+    def test_new_question_clears_all(self):
+        h = HungerLayer(Q)
+        h.work(gain=0.0)
+        h.learn(0.5)
+        h.set_question("A different question")
+        self.assertEqual((h.stuck, h.unapplied, h.advise()), (0.0, 0.0, "work"))
+
+
+class OldStateStillLoads(unittest.TestCase):
+
+    def test_version_1_pickle(self):
+        h = HungerLayer(Q)
+        h.tick(HALF_RISE_S)
+        del h.__dict__["_stuck"], h.__dict__["_unapplied"]   # as version 1 saved it
+        back = pickle.loads(pickle.dumps(h))
+        self.assertAlmostEqual(back.level, 0.5, places=9)
+        self.assertEqual((back.stuck, back.unapplied, back.advise()), (0.0, 0.0, "work"))
 
 
 if __name__ == "__main__":

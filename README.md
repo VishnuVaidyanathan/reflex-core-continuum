@@ -71,15 +71,25 @@ Tests: `python3 -m unittest discover -s tests -v`
 ## Hunger (experimental)
 
 Every RCC layer reacts to a message. Nothing pulls before a message comes.
-`rcc/core/hunger.py` adds one slow number that does. It holds one open
-question. Echo fades with time; hunger rises with time, and falls only when
-work is done on the question.
+`rcc/core/hunger.py` adds a layer that does. It holds one open question, three
+numbers, and gives one piece of advice.
 
 ```
-rise:  H(t+dt) = 1 − (1 − H) × 0.5^(dt / 3600 s)
-fall:  H = H × (1 − amount)        when work is done
-pull:  H × (1 − echo)              the person's feeling comes first
+hunger     rises with idle time:  H(t+dt) = 1 − (1 − H) × 0.5^(dt / 3600 s)
+           falls only with gain:  H = H × (1 − gain)
+stuck      follows the last steps of work:  stuck += 0.5 × ((1 − gain) − stuck)
+unapplied  rises with learning, and work uses half of it each step
+eager      stuck × (1 − unapplied)      the wish to go and learn
+pull       H × (1 − echo)               the person's feeling comes first
 ```
+
+Advice: `rest` with no question, `apply` when much is learned and not yet used
+(think first, then use it), `learn` when stuck, otherwise `work`. So it cannot
+grind for ever and it cannot read for ever.
+
+Version 1 had hunger alone. On its first day the number rose while the work was
+going on, fell after work that brought nothing, and pushed toward the easiest
+thing when the work was stuck. Version 2 answers each of these.
 
 No question, no hunger. This is not one of the 18 phases in the paper, and it
 changes no other RCC number. The server does not use it yet.
@@ -88,13 +98,16 @@ changes no other RCC number. The server does not use it yet.
 from rcc import ReflexCoreContinuum
 from rcc.core.hunger import install, read
 rcc = ReflexCoreContinuum(); install(rcc, "one open question")
-rcc.hunger.tick(3600)   # an hour with no work on it
-read(rcc).pull          # 0.5 when echo is silent
-rcc.hunger.feed()       # one step of work was done
+rcc.hunger.tick(3600)        # an hour away from it
+rcc.hunger.work(gain=0.0)    # a step that brought nothing
+rcc.hunger.work(gain=0.0)    # and another
+rcc.hunger.advise()          # "learn"
+rcc.hunger.learn(0.5)        # read, study
+rcc.hunger.advise()          # "apply"
 ```
 
-Known limit: the code cannot check that work was really done. The caller
-decides when to call `feed`.
+Known limits: the code cannot check gain or learning; the caller reports them.
+Hunger measures time left alone, not wanting. The constants are guesses.
 
 ## Research
 
